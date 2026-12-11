@@ -99,8 +99,12 @@ not commit generated wheels or source distributions into the repository's
 `dist` directories. For utilities `0.3.0`, download the wheel and source
 distribution from the [GitHub Release assets](https://github.com/zeiss-microscopy/OAD/releases/tag/zen-api-utils-v0.3.0),
 or use the `zen_api_utils-0.3.0-python-package` artifact from a successful run.
-Older tracked files under `zen_api_utils/dist` are historical artifacts, not
-an automatically updated package index.
+Selected distributions are also committed explicitly: [utility distributions](zen_api_utils/dist/)
+include the exact published `0.3.0` wheel and source archive, and
+[experimental distributions](zen_api_utils_experimental/dist/) include the
+locally built `0.1.0` wheel and source archive. These are maintained snapshots,
+not an automatically updated package index; CI does not refresh them.
+Committing the experimental package does not enable it in ordinary installations.
 
 Pages artifact names include the run ID and attempt number to avoid collisions
 on reruns. Before deployment, the workflow uses `@actions/artifact`'s
