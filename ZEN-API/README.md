@@ -84,7 +84,7 @@ workflow validates reciprocal base/editor dependencies, builds the editor wheel
 and sdist, tests the actual wheel with each selected API/Python pair, and uploads
 `zen_api_utils_experimental-<version>-python-package`. It does not publish that
 package to a GitHub Release or PyPI. Neither normal utility builds nor the `all`
-extra install the editor. Validate `merge_smartmic_tools` through a pull request
+extra install the editor. Validate integration branches through a pull request
 targeting `master`; PR validation never deploys Pages or publishes releases.
 Production package publication remains master-only. Manual documentation runs
 retain their existing deployment behavior.
@@ -116,7 +116,7 @@ the selected API versions, with the first selected version as its default.
 Both release controls are opt-in when manually running the documentation workflow:
 `publish_releases` uploads API distributions, while `publish_utils_release` uploads
 the tested utility distributions under `zen-api-utils-v<utility-version>` (for
-example, `zen-api-utils-v0.2.0`). The utility version comes from its own
+example, `zen-api-utils-v0.3.0`). The utility version comes from its own
 `pyproject.toml`, independently of the selected API versions. Both controls
 default to false; successful runs still retain distributions as workflow artifacts
 without publishing releases. Release publication requires successful compatibility
@@ -157,38 +157,44 @@ retained; build fresh versioned outputs rather than reusing them.
 From the `ZEN-API` directory, with a matching API installed:
 
 ```powershell
-python -m pip install build twine packaging
+python -m pip install ".\zen_api_utils[dev]" build twine packaging pyyaml
 .\zen_api_utils\build_package.ps1
 # Explicit opt-in; unsupported XML editing:
 .\zen_api_utils\build_package.ps1 -IncludeExperimental
 python -m pytest zen_api_utils/tests packaging/tests
 ```
 
-Both distributions are checked before copying fresh outputs into their own
+Selected distributions are built and checked before copying fresh outputs into their own
 `dist` directories. The local builder never runs microscope operations, installs
-the API, or publishes packages. See the [example test instructions](python_examples/README.md#offline-checks)
+the API, or publishes packages. Building the experimental distribution does not
+install it or run its tests. To test it, follow the explicit
+[installation instructions](zen_api_utils_experimental/README.md), then run
+`python -m pytest zen_api_utils_experimental/tests`.
+See the [example test instructions](python_examples/README.md#offline-checks)
 for the separate headless example suite.
 
-In addition The documentation for ZEN API is availabe as HTML, MD and PDF documents.
-
-The `../docs`folder is a subfolder of the respective python package folder, aka it can be found here:
-
-- `../ZEN-API/python_package/zen_api-XXXX.YY.Z/docs/ZEN_API_Documentation_XXXX.YY.Z.pdf`
+API reference exports are also bundled in each versioned Python package's
+`docs` directory. For example, see the [2026.11.1 documentation](python_packages/zen_api-2026.11.1/docs/)
+and its [PDF reference](python_packages/zen_api-2026.11.1/docs/ZEN_API_Documentation_2026.11.1.pdf).
 
 ### ZEN API - Examples
 
-The repository contains a fex experimental python examples showing how to use ZEN API within python scripts. Feel free tu use them **at your own risk**.
+The repository contains experimental Python examples showing how to use ZEN API
+within Python scripts. Feel free to use them **at your own risk**.
 
 > [!IMPORTANT]
 > Not all Python examples work with every version of ZEN and ZEN API. Check the documentation for your specific versions before running an example.
 
-ZEN running an acquisition while the PixelStream is processed by a python client. For the code can be found at: [zenapi_streaming.py](./python_examples/streaming/zenapi_streaming.py)
+ZEN running an acquisition while the PixelStream is processed by a Python client.
+See [zenapi_streaming.py](./python_examples/streaming/zenapi_streaming.py).
 
 ![ZEN API - Online Processing](./images/zenapi_online_process.gif)
 
-ZEN running a simple "guided acquisition" where the overview image is analyzed using python. Subsequently all found objects are acquire automatically. For the code can be found at: [zenapi_guidedacq.py](./python_examples/acquisition/zenapi_guidedacq.py)
+ZEN running a simple "guided acquisition" where the overview image is analyzed
+using Python. Subsequently, all found objects are acquired automatically.
+See [zenapi_guidedacq.py](./python_examples/acquisition/zenapi_guidedacq.py).
 
-> Note: More python examples can be found here: [Python Examples](../ZEN-API/python_examples/)
+> Note: More examples and their setup instructions are in the [Python example catalog](python_examples/README.md).
 
 ![ZEN API - Guided Acquisition](./images/zenapi_guidedacq.gif)
 
@@ -599,10 +605,14 @@ These examples are meant to "play around" and test ZEN API functionality. They c
 
 ### Python Environment
 
-In order to use ZEN API from Python one needs to create a suitable python environment.
-In case one needs a new environment here please create a new environment using the [env_zenapi.yml](../ZEN-API/python_examples/python_env/env_zenapi.yml) or [env_smartmic.yml](../ZEN-API/python_examples/python_env/env_smartmic.yml)
+The supported API packages and utilities require Python 3.12-3.15
+(`>=3.12,<3.16`). Optional GUI, CZI and model dependencies can have narrower
+requirements. The supplied [env_zenapi.yml](python_examples/python_env/env_zenapi.yml)
+and [env_smartmic.yml](python_examples/python_env/env_smartmic.yml) both use Python 3.12.
 
-Remark: The "smartmic" environment is much larger but also allows to run the examples using the AI models.
+The `smartmic` environment is much larger and includes GPU/model dependencies
+for the AI examples. Neither environment file installs the repository's API
+or utility package; install those separately as described below.
 
 #### Prerequisites
 
@@ -611,59 +621,110 @@ Remark: The "smartmic" environment is much larger but also allows to run the exa
 - Install conda or [miniconda](https://docs.anaconda.com/free/miniconda/) or [miniforge](https://conda-forge.org/miniforge/) base environment
 - Optional: Activate shell integration via `conda init` or `conda init powershell` etc.
 
-Open CMD or PowerShell etc. and create a new python environment:
+From the `ZEN-API` directory, create and activate the example environment:
 
 ```powershell
-conda env create --file env_zenapi.yml
+conda env create --file .\python_examples\python_env\env_zenapi.yml
 conda activate zenapi
 ```
 
 > **IMPORTANT**: Please feel free to use your own environment and install only the packages you really need!
 
-#### Experimental python package
+#### Install the Python packages
 
-The repo contains also an _experimental_ python package that allows to install ZEN API via:
+Choose the generated API matching your ZEN installation using the
+[version table](#documentation). With the intended environment active, install
+that API and the utility package from the `ZEN-API` directory. For API
+`2026.11.1`:
 
 ```powershell
-conda activate zenapi
-pip install "ZEN-API\python_examples\python_package\zen_api-2025.10.1\dist\zen_api-2025.10.1-py3-none-any.whl"
+python -m pip install .\python_packages\zen_api-2026.11.1 .\zen_api_utils
+```
+
+For downloaded distributions, install the matching API and utility wheels.
+GitHub Releases and workflow artifacts are not Python package indexes; see the
+[utility installation guide](zen_api_utils/README.md#installation) for local
+wheel installation and optional extras.
+
+The separate `zen_api_utils_experimental` package is needed only for unsupported
+direct CZEXP XML editing. It is not installed by the command above or the `all`
+extra. To opt in explicitly, run from the same directory:
+
+```powershell
+python -m pip install ".\zen_api_utils[experimental]" .\zen_api_utils_experimental
 ```
 
 #### Python Scripts
 
-Inside this repository one can find several examples inside the [python_examples](../ZEN-API/python_examples/) folder.
+Examples are organized by task under [python_examples](python_examples/README.md).
+The main folders are:
 
 ```txt
-└── 📁ZEN-API
-    └── 📁images
-    └── 📁python_examples
-        └── 📁ai_models
-        └── 📁data
-        └── 📁python_env
-        └── 📁zen_api_utils
-        └── 📁zencore_jobs
-        ├── config.ini
-        ├── example1.py
-        ├── example2.py
-        ...
-    └── 📁python_package
-    └── README.md
-```   └── ...
+ZEN-API/
+|-- images/
+|-- packaging/
+|-- protofiles/
+|-- python_examples/
+|   |-- acquisition/
+|   |-- ai_models/
+|   |-- cd7/
+|   |   |-- common/
+|   |   |-- workflow/
+|   |   `-- workflow_improved/
+|   |-- config/
+|   |   `-- data/
+|   |-- experiment_files/
+|   |-- experimental/
+|   |-- focus/
+|   |-- hardware/
+|   |-- image_analysis/
+|   |-- python_env/
+|   |-- shared/
+|   |-- streaming/
+|   |-- tests/
+|   `-- zencore_jobs/
+|-- python_packages/
+|-- zen_api_utils/
+|-- zen_api_utils_experimental/
+`-- README.md
 ```
 
-Feel free to arrange this to your needs but make sure the import inside your python scripts still work.
+The former `python_examples/cd7_workflow/` directory is now
+[cd7/workflow/](python_examples/cd7/workflow/README.md). Shared analysis helpers
+live in [cd7/common/](python_examples/cd7/common/README.md), with compatibility
+exports at the new original-workflow helper paths. The guarded variant is in
+[cd7/workflow_improved/](python_examples/cd7/workflow_improved/README.md).
+Update saved IDE launch configurations and external imports to the new paths.
+
+Run scripts directly from an IDE or start Python in `ZEN-API` when importing
+`python_examples...`. Shared resource defaults resolve relative to the repository,
+not the working directory. See the [running instructions](python_examples/README.md#running-and-configuring-examples).
 
 ### Configuration File
 
-Make sure the `config.ini` is adapted to reflect your local values. An example is shown here:
+Adapt the shared [connection template](python_examples/config/config.ini) to the
+gateway address, certificate and token for your installation. Examples requiring
+private settings expect `python_examples/config/my_config.ini`; copy the template
+there and keep credentials out of Git. The default template is:
 
 ```ini
 [api]
 host = 127.0.0.1
-port = 5000
-cert_file = C:\ProgramData\Carl Zeiss\ZEN APIGateway\Certificates\ZEN APIPersonalSigningRootCA.pem
-control-token = ...
+port = 5002
+cert_file = C:\ProgramData\Carl Zeiss\ZenApiGateway\Certificates\ZenApiPersonalSigningRootCA.pem
+control-token = your_token_here
 ```
+
+Bundled fixtures are under [config/data/](python_examples/config/data/). Set
+`ZEN_API_EXAMPLES_DATA_DIR` before importing examples to select another dataset;
+relative overrides resolve against `python_examples`, not the working directory.
+See the [data configuration guide](python_examples/config/README.md).
+
+Guarded CD7 motion additionally requires an instrument-calibrated copy of
+[cd7_profile.template.json](python_examples/config/cd7_profile.template.json).
+The supplied null-filled template cannot initiate guarded motion. Follow the
+[improved workflow calibration instructions](python_examples/cd7/workflow_improved/README.md)
+before running it on hardware; offline tests do not establish hardware qualification.
 
 ### Python - Outlook
 
@@ -680,6 +741,6 @@ Therefore Carl Zeiss Microscopy GmbH undertakes no warranty concerning those sof
 
 By using any of those examples you agree to this disclaimer.
 
-Version: 2026.02.18
+Version: 2026.12.11
 
 Copyright (c) 2026 Carl Zeiss AG, Germany. All Rights Reserved.
