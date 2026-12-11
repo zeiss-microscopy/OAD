@@ -1,0 +1,20 @@
+{
+  "instrument_id": "REPLACE WITH ACTUAL INSTRUMENT ID",
+  "verified_software": "REPLACE WITH VERIFIED ZEN/GATEWAY/CLIENT VERSIONS",
+  "limits": {
+    "x": {"minimum_m": null, "maximum_m": null},
+    "y": {"minimum_m": null, "maximum_m": null},
+    "z": {"minimum_m": null, "maximum_m": null}
+  },
+  "carrier_units": {
+    "thickness": null,
+    "skirt": null,
+    "verified_for": "REPLACE WITH INSTRUMENT/SOFTWARE UNIT VERIFICATION"
+  },
+  "dry_objective_slot": null,
+  "immersion_slots": [],
+  "retract_z_m": null,
+  "surface_window": {"minimum_m": null, "maximum_m": null},
+  "approach_offset_m": null,
+  "optics_settle_s": null
+}

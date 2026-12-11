@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Final
 
+
 """
 This module defines the `WellPlate` class, which represents an immutable description of a rectangular sample carrier (plate).
 It provides functionality to validate plate layouts, convert between well labels and indices, and perform other operations
@@ -242,3 +243,27 @@ if __name__ == "__main__":
 
     r, c = 7, 11
     print(f"({r}, {c}) -> {plate.index_to_well(r, c)}")
+
+
+def strip_czsht(name: str) -> str:
+    """Remove only a terminal carrier-template suffix, ignoring its case."""
+    return name[:-6] if name.lower().endswith('.czsht') else name
+
+
+def check_sample_carrier(template, *, expected_carrier: str | None = None,
+                         expected_slide: str | None = None) -> tuple[bool | None, str]:
+    """Compare offline CarrierTemplate identity; an insert's slide is distinct.
+
+    None means unknown, including a missing expected slide for an insert.
+    This read-only comparison never validates the physically loaded carrier.
+    """
+    if template is None:
+        return None, 'No carrier template in selected block'
+    expected = expected_slide if template.is_part_of_insert else expected_carrier
+    if expected is None:
+        return None, 'No comparable expected slide/carrier identity'
+    matches = strip_czsht(template.name) == strip_czsht(expected)
+    return matches, f'Template {template.name!r}; expected {expected!r}'
+
+
+__all__ += ['strip_czsht', 'check_sample_carrier']

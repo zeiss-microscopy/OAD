@@ -1,0 +1,7 @@
+.pixi/
+.build/
+python_examples/my_config.ini
+python_examples/config/my_config.ini
+python_examples/output/
+zen_api_utils/dist/
+zen_api_utils_experimental/dist/

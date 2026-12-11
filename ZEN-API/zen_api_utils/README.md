@@ -12,11 +12,19 @@ protobuf and gRPC package.
 - Workflow service helpers
 - Legacy TCP/IP control helpers
 - Headless scene geometry primitives
+- Opt-in RPC deadlines, verified motion/optics, software autofocus and DefiniteFocus
+- CD7-specific live carrier, LiveScan and calibrated guarded workflows
 
 This package contains application-side utilities and is separate from the
 generated `zen_api` package. OME-Zarr support is included under
 `zen_api_utils.streaming.pipeline` and `zen_api_utils.streaming.omezarr` and is
 optional.
+
+Version `0.3.0` integrates adapted SmartMic helpers. Existing general utility
+defaults are retained; stricter control procedures are separate or opt-in.
+General preflight checks acquisition state, not physical clearance. CD7
+procedures require an instrument-specific calibrated profile. Offline tests
+do not establish hardware qualification.
 
 ## Installation
 
@@ -47,20 +55,46 @@ For development:
 pip install ".[dev]"
 ```
 
-## Build distributions
-
-From the repository root, run:
+For explicitly opted-in, unsupported CZEXP XML editing, install the separate
+[experimental distribution](../zen_api_utils_experimental/README.md).
+The ordinary utility wheel and `all` extra do not contain the editor. After
+installing a supported API wheel, run from OAD's `ZEN-API` directory:
 
 ```powershell
-python -m pip install build twine
+python -m pip install "./zen_api_utils[experimental]" ./zen_api_utils_experimental
+```
+
+GitHub Releases and Actions artifacts are not Python package indexes. For
+downloaded distributions, place the matching wheels in one directory and use:
+
+```powershell
+python -m pip install --find-links . "zen_api_utils[experimental]==0.3.0"
+```
+
+The directory must also contain the compatible API and experimental wheels
+unless already installed. Dependencies still use the configured package index.
+The experimental wheel is currently available only from an explicitly selected
+workflow artifact or a local build, not an automatic release or PyPI upload.
+
+## Build distributions
+
+From OAD's `ZEN-API` directory, run:
+
+```powershell
+python -m pip install build twine packaging
 .\zen_api_utils\build_package.ps1
 ```
+
+To also build the unsupported editor, explicitly use
+`.\zen_api_utils\build_package.ps1 -IncludeExperimental`.
+Both dependency directions are checked before building either package.
+The optional package retains its independent version and output directory.
 
 The wheel and source distribution are written to
 `zen_api_utils\dist`. Build them once per utility release; the same artifacts
 support the API range declared in `pyproject.toml`.
 
-The builder only checks that `build` and `twine` are available, builds the
+The builder checks that `build`, `twine`, and `packaging` are available, builds the
 distributions, and validates them with Twine. It does not need a generated API
 checkout, select an API version, install packages, run tests, or generate docs.
 The former `-Test` and `-ZenApiPackagePath` options are no longer accepted.
@@ -82,7 +116,7 @@ the builder continues to use your configured package sources.
 ## Testing
 
 Testing is separate from packaging. With the intended `zen_api` wheel and test
-dependencies installed in the active environment, run from the repository root:
+dependencies installed in the active environment, run from OAD's `ZEN-API` directory:
 
 ```powershell
 python -m pytest zen_api_utils/tests
@@ -113,6 +147,11 @@ the tested utility distributions to `zen-api-utils-v<utility-version>`, without
 enabling `publish_releases` for the API distributions. Ordinary successful runs
 still upload package and documentation artifacts; no PyPI upload occurs.
 See the [OAD documentation and release guide](../README.md#documentation).
+The separate `build_experimental` checkbox defaults to false. It validates,
+builds, and tests the optional distribution and uploads a separate artifact;
+neither release checkbox publishes that distribution.
+Version `0.3.0` must use a new release and documentation snapshot: the previously
+published `0.2.0` artifacts remain unchanged.
 The local utility package builder continues to build distributions only.
 The project directory, distribution, and import package are all named
 `zen_api_utils`. The import package lives in `zen_api_utils/src/zen_api_utils`.
@@ -180,6 +219,10 @@ from zen_api_utils.misc import initialize_zenapi
 from zen_api_utils.streaming import decode_pixel_payload
 from zen_api_utils.streaming.pipeline import stream_to_omezarr_with_config
 ```
+
+Examples are now [grouped by task](../python_examples/README.md), with original
+and improved recipes together. Update external script paths and imports when
+moving from the former flat layout.
 
 Streaming and OME-Zarr helpers live under the `streaming` subpackage so they
 share the same acquisition and connection utilities without requiring a
