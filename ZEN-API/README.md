@@ -30,6 +30,13 @@ It opens a possibility to create applications, UIs or workflows, based on ZEN's 
 |    zen_api-2026.7.1    | ZEN core 3.14 | [2026.7.1](https://zeiss-microscopy.github.io/OAD/zenapi/2026.7.1/)   |
 |   zen_api-2026.11.1    |   ZEN 3.15    | [2026.11.1](https://zeiss-microscopy.github.io/OAD/zenapi/2026.11.1/) |
 |   zen_api_utils-0.2.0  | API-dependent | [0.2.0](https://zeiss-microscopy.github.io/OAD/zen_api_utils/0.2.0/) |
+|   zen_api_utils-0.3.0  | API-dependent | [Utility documentation](https://zeiss-microscopy.github.io/OAD/zen_api_utils/) |
+
+Utility `0.3.0` integrates adapted SmartMic control, focus and CD7 helpers while
+retaining existing general helper defaults. See the [utility guide](zen_api_utils/README.md)
+and [grouped example catalog](python_examples/README.md). Direct CZEXP XML
+editing is a separate, explicitly opted-in, unsupported
+[experimental package](zen_api_utils_experimental/README.md).
 
 The documentation workflow defaults to API `2026.11.1`, `2026.7.1`, and `2026.5.1`,
 and the independently versioned `zen_api_utils` package in `zen_api_utils/`.
@@ -65,6 +72,22 @@ has read-only repository permissions and never deploys Pages, updates utility
 history, or publishes releases. PR runs use separate concurrency groups so they
 do not block production deployments. Artifact visibility against the live
 Actions service is verified only during deployment; PR tests simulate delays.
+
+The workflow also tests grouped examples offline in a headless Python 3.12
+environment with their separate GUI/image-analysis dependencies. That job uses
+API `2026.11.1` for the complete example feature set; the core compatibility matrix
+still covers every selected API on Python 3.12-3.15. Example-only, packaging-helper
+and experimental-package changes trigger PR validation too.
+
+The manual `build_experimental` checkbox defaults to false. When selected, the
+workflow validates reciprocal base/editor dependencies, builds the editor wheel
+and sdist, tests the actual wheel with each selected API/Python pair, and uploads
+`zen_api_utils_experimental-<version>-python-package`. It does not publish that
+package to a GitHub Release or PyPI. Neither normal utility builds nor the `all`
+extra install the editor. Validate `merge_smartmic_tools` through a pull request
+targeting `master`; PR validation never deploys Pages or publishes releases.
+Production package publication remains master-only. Manual documentation runs
+retain their existing deployment behavior.
 
 The workflow uploads separate API and utility package artifacts and separate
 documentation artifacts (`zen_api-mkdocs-sites` and
@@ -109,20 +132,42 @@ releases: deleting a draft or tag does not make such a tag reusable. A blocked
 tag requires an unused release tag (or a new package version). Documentation-only
 runs should leave both release controls disabled.
 
-To publish packages built from `master`, merge workflow fixes first, then manually
-run the workflow with **Branch: master**, `versions: 2026.11.1`, and both
-`publish_releases` and `publish_utils_release` enabled. For the currently blocked
-tags, set `release_suffix: r1` after confirming those retry tags are unused.
-This publishes `v2026.11.1-r1` and `zen-api-utils-v0.2.0-r1`; wheel versions remain
-`2026.11.1` and `0.2.0`. Existing drafts and published releases are not changed.
-Both releases target the exact master commit used for the build. Publishing
-from any other branch is rejected. Publication is not automatic on merge.
+To publish the new utilities, merge the changes first, then manually run with
+**Branch: master**, `versions: 2026.11.1`, `publish_utils_release` enabled,
+`publish_releases` disabled, and an empty `release_suffix`. This creates
+`zen-api-utils-v0.3.0` from the exact tested master commit. Existing `0.2.0`
+releases are immutable history and must not be overwritten with changed code.
+Enable `publish_releases` separately only when an API release is actually needed.
+Existing drafts and published releases are not changed.
+Publishing from any other branch is rejected. Publication is not automatic on merge.
 The suffix applies to all selected releases, so select only versions that need
 publication rather than recreating historical releases.
 
 Existing API releases are retained: canonical API versions `2026.5.1` and
 `2026.7.1` reuse their historical `v2026.05.1` and `v2026.07.1` tags rather than
 creating duplicate releases. Other API versions use `v<canonical-version>` tags.
+
+The historical `v2026.11.1-r1` and `zen-api-utils-v0.2.0-r1` releases already
+exist. Do not retry publication using those tags or use a tag suffix to distribute
+changed utilities under version `0.2.0`. Local historical distribution files are
+retained; build fresh versioned outputs rather than reusing them.
+
+### Local utility builds and tests
+
+From the `ZEN-API` directory, with a matching API installed:
+
+```powershell
+python -m pip install build twine packaging
+.\zen_api_utils\build_package.ps1
+# Explicit opt-in; unsupported XML editing:
+.\zen_api_utils\build_package.ps1 -IncludeExperimental
+python -m pytest zen_api_utils/tests packaging/tests
+```
+
+Both distributions are checked before copying fresh outputs into their own
+`dist` directories. The local builder never runs microscope operations, installs
+the API, or publishes packages. See the [example test instructions](python_examples/README.md#offline-checks)
+for the separate headless example suite.
 
 In addition The documentation for ZEN API is availabe as HTML, MD and PDF documents.
 
@@ -137,11 +182,11 @@ The repository contains a fex experimental python examples showing how to use ZE
 > [!IMPORTANT]
 > Not all Python examples work with every version of ZEN and ZEN API. Check the documentation for your specific versions before running an example.
 
-ZEN running an acquisition while the PixelStream is processed by a python client. For the code can be found at: [zenapi_streaming.py](./python_examples/zenapi_streaming.py)
+ZEN running an acquisition while the PixelStream is processed by a python client. For the code can be found at: [zenapi_streaming.py](./python_examples/streaming/zenapi_streaming.py)
 
 ![ZEN API - Online Processing](./images/zenapi_online_process.gif)
 
-ZEN running a simple "guided acquisition" where the overview image is analyzed using python. Subsequently all found objects are acquire automatically. For the code can be found at: [zenapi_guidedacq.py](./python_examples/zenapi_guidedacq.py)
+ZEN running a simple "guided acquisition" where the overview image is analyzed using python. Subsequently all found objects are acquire automatically. For the code can be found at: [zenapi_guidedacq.py](./python_examples/acquisition/zenapi_guidedacq.py)
 
 > Note: More python examples can be found here: [Python Examples](../ZEN-API/python_examples/)
 

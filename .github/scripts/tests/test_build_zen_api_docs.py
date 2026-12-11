@@ -450,7 +450,7 @@ def test_release_settings_validate_master_and_retry_tags(tmp_path, suffix, ref, 
             "2026.11.1": f"v2026.11.1{ending}",
             "2026.7.1": f"v2026.07.1{ending}",
         }
-        assert values["utils_release_tag"] == f"zen-api-utils-v0.2.0{ending}"
+        assert values["utils_release_tag"] == f"zen-api-utils-v0.3.0{ending}"
     for name in ("publish-releases", "publish-utilities-release"):
         assert "github.ref == 'refs/heads/master'" in config["jobs"][name]["if"]
 
@@ -465,7 +465,7 @@ def test_pull_requests_validate_without_publication():
     job = config["jobs"]["validate-pr"]
     assert job["if"] == "github.event_name == 'pull_request'"
     assert job["permissions"] == {"contents": "read"}
-    assert set(job["needs"]) == {"settings", "build-packages", "test-utilities"}
+    assert set(job["needs"]) == {"settings", "build-packages", "test-utilities", "test-examples"}
     commands = "\n".join(step.get("run", "") for step in job["steps"])
     assert "pytest .github/scripts/tests/test_build_zen_api_docs.py" in commands
     assert "node --test .github/scripts/tests/test_prepare_release.cjs" in commands
@@ -476,6 +476,90 @@ def test_pull_requests_validate_without_publication():
     assert config["jobs"]["deploy-docs"]["if"] == "github.event_name != 'pull_request'"
     for name in ("publish-releases", "publish-utilities-release"):
         assert "github.event_name == 'workflow_dispatch'" in config["jobs"][name]["if"]
+
+
+@pytest.mark.parametrize("selection", ["disabled", "compatible", "incompatible"])
+def test_experimental_settings_validate_only_explicitly_selected_pair(sources, selection):
+    repo = Path(__file__).resolve().parents[3]
+    workflow = yaml.safe_load(
+        (repo / ".github/workflows/deploy-zen-api-docs.yml").read_text(encoding="utf-8")
+    )
+    helper = sources / "ZEN-API/packaging/build_utils_packages.py"
+    helper.parent.mkdir()
+    shutil.copy2(repo / "ZEN-API/packaging/build_utils_packages.py", helper)
+    if selection != "disabled":
+        base = sources / "ZEN-API/zen_api_utils/pyproject.toml"
+        with base.open("a", encoding="utf-8") as output:
+            output.write(
+                '\n[project.optional-dependencies]\n'
+                'experimental = ["zen_api_utils_experimental>=0.1.0,<0.2"]\n'
+            )
+        extra = sources / "ZEN-API/zen_api_utils_experimental"
+        extra.mkdir()
+        requirement = ">=0.1.0,<0.2" if selection == "compatible" else ">=0.3.0,<0.4"
+        (extra / "pyproject.toml").write_text(
+            '[project]\nname = "zen_api_utils_experimental"\nversion = "0.1.0"\n'
+            f'dependencies = ["zen_api_utils{requirement}"]\n',
+            encoding="utf-8",
+        )
+    script = workflow["jobs"]["settings"]["steps"][-1]["run"]
+    code = "\n".join(script.splitlines()[1:-1])
+    output = sources / "experimental-outputs"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=sources,
+        env={
+            **os.environ,
+            "DOC_VERSIONS": "2026.7.1",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_REF": "refs/heads/merge_smartmic_tools",
+            "PUBLISH_REQUESTED": "false",
+            "RELEASE_SUFFIX": "",
+            "BUILD_EXPERIMENTAL": "false" if selection == "disabled" else "true",
+        },
+        capture_output=True,
+        text=True,
+    )
+    if selection == "incompatible":
+        assert result.returncode != 0
+        assert "does not satisfy" in result.stderr
+        assert not output.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert values["experimental_version"] == (
+            "" if selection == "disabled" else "0.1.0"
+        )
+
+
+def test_examples_and_optional_changes_are_validated_without_implicit_publication():
+    repo = Path(__file__).resolve().parents[3]
+    config = yaml.safe_load(
+        (repo / ".github/workflows/deploy-zen-api-docs.yml").read_text(encoding="utf-8")
+    )
+    for event in ("pull_request", "push"):
+        assert {
+            "ZEN-API/python_examples/**",
+            "ZEN-API/zen_api_utils_experimental/**",
+            "ZEN-API/packaging/**",
+        } <= set(config["on"][event]["paths"])
+    job = config["jobs"]["test-examples"]
+    assert job["env"]["QT_QPA_PLATFORM"] == "offscreen"
+    assert job["env"]["MPLBACKEND"] == "Agg"
+    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "python_examples/requirements-test.txt" in commands
+    assert "python_examples/cd7/workflow/test_well_order.py" in commands
+    assert "test_image_analysis.py" not in commands
+    assert " -e " not in commands
+    assert "test-examples" in config["jobs"]["deploy-docs"]["needs"]
+    for name in ("publish-releases", "publish-utilities-release"):
+        releases = [
+            step for step in config["jobs"][name]["steps"]
+            if step.get("uses", "").startswith("actions/download-artifact@")
+        ]
+        assert not any(
+            "experimental" in step["with"]["name"] for step in releases
+        )
 
 
 def test_utility_release_uses_tested_wheels_and_explicit_approval():

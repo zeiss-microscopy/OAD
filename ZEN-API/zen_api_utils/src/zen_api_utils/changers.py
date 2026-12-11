@@ -450,3 +450,44 @@ async def move_changers_adv(
             f"Skipped {len(results['skipped'])} changers: {', '.join(results['skipped'])}"
         )
     return results
+
+
+async def set_optics_verified(objective_service, optovar_service, objective_position: int,
+                              optovar_position: int, *, timeout_s: float = 60,
+                              settle_s: float = 0, poll_s: float = .25) -> tuple[int, int]:
+    """Strict objective/optovar procedure, separate from best-effort helpers.
+
+    Validate BOTH slots before any motion. Bound all RPCs and settling by one
+    client deadline; do not replay uncertain moves. Requires changer hardware.
+    A stable slot readback does not prove every acquisition setting is settled.
+    """
+    import asyncio
+    from .objective import require_objective, require_optovar, get_current_objective_and_optovar
+    from .validation import finite, integer, positive
+    integer(objective_position, 'objective_position', minimum=1)
+    integer(optovar_position, 'optovar_position', minimum=1)
+    positive(timeout_s, 'timeout_s')
+    positive(poll_s, 'poll_s')
+    finite(settle_s, 'settle_s', minimum=0)
+    if settle_s >= timeout_s:
+        raise ValueError('settle_s must be less than timeout_s')
+    with api_capabilities('Verified optics'):
+        async with asyncio.timeout(timeout_s):
+            with api_capabilities('Objective inventory', objective_service, methods=('get_objectives', 'move_to', 'get_position')):
+                objectives = await objective_service.get_objectives(ObjectiveChangerServiceGetObjectivesRequest())
+            with api_capabilities('Optovar inventory', optovar_service, methods=('get_optovars', 'move_to', 'get_position')):
+                optovars = await optovar_service.get_optovars(OptovarServiceGetOptovarsRequest())
+            require_objective(objectives, objective_position)
+            require_optovar(optovars, optovar_position)
+            await objective_service.move_to(ObjectiveChangerServiceMoveToRequest(position_index=objective_position))
+            await optovar_service.move_to(OptovarServiceMoveToRequest(position_index=optovar_position))
+            target = objective_position, optovar_position
+            while True:
+                if await get_current_objective_and_optovar(objective_service, optovar_service) == target:
+                    await asyncio.sleep(settle_s)
+                    if await get_current_objective_and_optovar(objective_service, optovar_service) == target:
+                        return target
+                await asyncio.sleep(poll_s)
+
+
+__all__.append("set_optics_verified")

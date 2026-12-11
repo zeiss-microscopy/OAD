@@ -255,7 +255,7 @@ async def load_experiment(experiment_service: ExperimentServiceStub, experiment_
 
 
 @api_operation("Experiment execution", ExperimentServiceStub, methods=("get_image_output_path", "run_experiment"))
-async def run_experiment(experiment_service: ExperimentServiceStub, experiment_id: str) -> Path:
+async def run_experiment(experiment_service: ExperimentServiceStub, experiment_id: str, *, output_name: str | None = None) -> Path:
     """
     Run an experiment and return the path to the output image file.
     This function initiates an experiment execution by first retrieving the image output path
@@ -274,7 +274,10 @@ async def run_experiment(experiment_service: ExperimentServiceStub, experiment_i
     response = await experiment_service.get_image_output_path(ExperimentServiceGetImageOutputPathRequest())
     image_output_path = response.image_output_path
 
-    response = await experiment_service.run_experiment(ExperimentServiceRunExperimentRequest(experiment_id))
+    request = ExperimentServiceRunExperimentRequest(experiment_id)
+    if output_name is not None:
+        request.output_name = _czi_basename(output_name)
+    response = await experiment_service.run_experiment(request)
 
     return Path(image_output_path) / f"{response.output_name}.czi"
 
@@ -303,3 +306,203 @@ async def get_configured_containernames(
     container_names = [container.container_name for container in configured_containers.configured_containers]
 
     return container_names
+
+
+@dataclass(frozen=True)
+class ExperimentResult:
+    """An owned run; server paths are independent of client filesystem paths."""
+
+    experiment_id: str
+    server_image_path: str
+    local_image_path: Path | None = None
+
+
+@dataclass(frozen=True)
+class ExperimentStatus:
+    """Status of a queried run; image/scene indices retain the gateway convention."""
+
+    is_experiment_running: bool
+    is_acquisition_running: bool
+    images_acquired_index: int
+    images_count: int
+    scenes_index: int
+    scenes_count: int
+
+    @property
+    def busy(self) -> bool:
+        return self.is_experiment_running or self.is_acquisition_running
+
+
+def _czi_basename(name: str) -> str:
+    import re
+    if not isinstance(name, str):
+        raise ValueError('output_name must be a basename')
+    name = name[:-4] if name.lower().endswith('.czi') else name
+    if (not name or name in {'.', '..'} or name[-1:] in {' ', '.'}
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+            or name.split('.')[0].upper() in {'CON', 'PRN', 'AUX', 'NUL',
+                                              *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}):
+        raise ValueError('output_name must be a valid Windows file basename')
+    return name
+
+
+async def load_experiment_from_path(service, server_path: str | Path) -> str:
+    """Load a path on the ZEN host, removing only a terminal .czexp suffix.
+
+    No client Path.exists check is made: remote Windows files need not be
+    mounted on the Python client. Use a distinct experiment name for edited
+    files to avoid server-side caching on affected ZEN versions.
+    """
+    value = str(server_path)
+    if not value.strip():
+        raise ValueError('server_path must not be empty')
+    return await load_experiment(service, value[:-6] if value.lower().endswith('.czexp') else value)
+
+
+async def get_running_experiment_status(service, experiment_id: str | None = None) -> ExperimentStatus | None:
+    """Read status without motion; None means idle only for the active query.
+
+    The verified active-query idle signal is FAILED_PRECONDITION. With an
+    explicit ID that status is propagated rather than reclassified as idle.
+    """
+    from grpclib.const import Status
+    from grpclib.exceptions import GRPCError
+    with api_capabilities('Experiment status', service, methods=('get_status',)):
+        from zen_api.acquisition.v1beta import ExperimentServiceGetStatusRequest
+        try:
+            response = await service.get_status(ExperimentServiceGetStatusRequest(experiment_id=experiment_id or ''))
+        except GRPCError as error:
+            if experiment_id is None and error.status == Status.FAILED_PRECONDITION:
+                return None
+            raise
+    status = response.status
+    return ExperimentStatus(status.is_experiment_running, status.is_acquisition_running,
+                            status.images_acquired_index, status.images_count, status.scenes_index, status.scenes_count)
+
+
+async def is_microscope_busy(service) -> bool:
+    """Read active acquisition state; query errors never count as idle."""
+    status = await get_running_experiment_status(service)
+    return status is not None and status.busy
+
+
+async def stop_experiment(service, experiment_id: str, *, wait_s: float | None = None, poll_s: float = .25) -> None:
+    """Stop an explicitly owned experiment, optionally confirming completion.
+
+    Requires a nonempty ID. Acceptance alone is not completion. No empty-ID
+    fallback, hardware motion, implicit retry or process-global state is used.
+    """
+    import asyncio
+    from .validation import positive
+    if not isinstance(experiment_id, str) or not experiment_id.strip():
+        raise ValueError('stop_experiment requires an explicit experiment_id')
+    positive(poll_s, 'poll_s')
+    if wait_s is not None:
+        positive(wait_s, 'wait_s')
+    with api_capabilities('Stop owned experiment', service, methods=('stop',)):
+        from zen_api.acquisition.v1beta import ExperimentServiceStopRequest
+        await service.stop(ExperimentServiceStopRequest(experiment_id=experiment_id))
+    if wait_s is not None:
+        async with asyncio.timeout(wait_s):
+            while True:
+                status = await get_running_experiment_status(service, experiment_id)
+                if not status.busy:
+                    return
+                await asyncio.sleep(poll_s)
+
+
+def _server_image_path(folder: str, basename: str) -> str:
+    from pathlib import PureWindowsPath, PurePosixPath
+    path_type = PureWindowsPath if ('\\' in folder or PureWindowsPath(folder).drive) else PurePosixPath
+    return str(path_type(folder) / f'{basename}.czi')
+
+
+def _collect_owned_file(source: Path, target: Path, *, remove_source: bool) -> Path:
+    """Copy without overwrite, verify digest, then optionally remove owned source."""
+    import hashlib
+    import os
+    if not source.is_file():
+        raise FileNotFoundError(f'Acquired CZI is unavailable on the client: {source}')
+    if source.resolve() == target.resolve():
+        return source
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Exclusive creation protects against other writers, including another run
+    # racing with the preflight check. Never remove a target we did not create.
+    with target.open('xb') as output:
+        try:
+            source_hash = hashlib.sha256()
+            with source.open('rb') as incoming:
+                for chunk in iter(lambda: incoming.read(1024 * 1024), b''):
+                    source_hash.update(chunk)
+                    output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        except BaseException:
+            output.close()
+            target.unlink()
+            raise
+    try:
+        with target.open('rb') as incoming:
+            copied_hash = hashlib.file_digest(incoming, 'sha256')
+        if source_hash.digest() != copied_hash.digest():
+            raise OSError('Acquired file checksum mismatch after collection')
+    except BaseException:
+        target.unlink()
+        raise
+    if remove_source:
+        source.unlink()
+    return target
+
+
+async def run_experiment_from_path(
+    service, server_path: str | Path, *, output_name: str | None = None,
+    destination: str | Path | None = None, server_path_resolver=None, remove_source: bool = False,
+    on_loaded=None,
+) -> ExperimentResult:
+    """Load/run one CZI acquisition and optionally collect its owned output.
+
+    Requires export metadata to reject known split-scene output before running.
+    A unique suffix establishes ownership even with a supplied output prefix.
+    Local collection requires an explicit server-path-to-client-path resolver.
+    Unrelated files are never deleted. Without a resolver only the server path
+    is returned; its existence is not claimed to have been verified locally.
+    ``on_loaded(id)`` lets the caller record ownership before execution, so a
+    failure/cancellation handler can stop that explicit ID.
+    """
+    import uuid
+    from .experiment_acquisition import query_experiment_acquisition
+    from .validation import boolean
+    boolean(remove_source, 'remove_source')
+    for callback, name in ((server_path_resolver, 'server_path_resolver'), (on_loaded, 'on_loaded')):
+        if callback is not None and not callable(callback):
+            raise ValueError(f'{name} must be callable')
+    if destination is not None and server_path_resolver is None:
+        raise ValueError('Collection requires an explicit server_path_resolver')
+    if remove_source and destination is None:
+        raise ValueError('remove_source requires a collection destination')
+    prefix = _czi_basename(output_name) if output_name is not None else 'zenapi'
+    basename = f'{prefix}_{uuid.uuid4().hex}'
+    target = Path(destination) / f'{basename}.czi' if destination is not None else None
+    if target is not None and target.exists():
+        raise FileExistsError(target)
+    experiment_id = await load_experiment_from_path(service, server_path)
+    if on_loaded is not None:
+        on_loaded(experiment_id)
+    acquisition = await query_experiment_acquisition(service, experiment_id)
+    if acquisition.split_scenes_in_separate_files:
+        raise ValueError('Single-CZI collection does not support split-scene output')
+    with api_capabilities('Experiment execution', service, methods=('get_image_output_path', 'run_experiment')):
+        folder = await service.get_image_output_path(ExperimentServiceGetImageOutputPathRequest())
+        server_image_path = _server_image_path(folder.image_output_path, basename)
+        local = Path(server_path_resolver(server_image_path)) if server_path_resolver else None
+        if local is not None and local.exists():
+            raise FileExistsError(f'Acquisition output already exists: {local}')
+        result = await service.run_experiment(ExperimentServiceRunExperimentRequest(experiment_id=experiment_id, output_name=basename))
+    if _czi_basename(result.output_name) != basename:
+        raise RuntimeError('ZEN returned an unexpected output name; result ownership is uncertain')
+    if local is not None:
+        if not local.is_file():
+            raise FileNotFoundError(f'Expected acquired CZI is unavailable: {local}')
+        if target is not None:
+            local = _collect_owned_file(local, target, remove_source=remove_source)
+    return ExperimentResult(experiment_id, server_image_path, local)

@@ -215,7 +215,8 @@ async def get_stageXY_position_simple(simple_stage_service: SimpleStageServiceSt
 
 @api_operation("Stage movement", SimpleStageServiceStub, methods=("move_to",))
 async def move_to_stageXY_position_simple(
-    simple_stage_service: SimpleStageServiceStub, stage_positionXY: StageXYPosition
+    simple_stage_service: SimpleStageServiceStub, stage_positionXY: StageXYPosition,
+    *, tolerance_m: float | None = None, settle_s: float = 0, recoverable=None,
 ) -> None:
     """
     Move the stage to a specified XY position using the simple stage service.
@@ -230,7 +231,25 @@ async def move_to_stageXY_position_simple(
     Raises:
         grpc.RpcError: If the gRPC call fails or the stage movement encounters an error.
     """
-    await simple_stage_service.move_to(SimpleStageServiceMoveToRequest(stage_positionXY.x, stage_positionXY.y))
+    if tolerance_m is None:
+        if settle_s != 0 or recoverable is not None:
+            raise ValueError("settle_s/recoverable require an explicit tolerance_m")
+        await simple_stage_service.move_to(SimpleStageServiceMoveToRequest(stage_positionXY.x, stage_positionXY.y))
+        return
+    from math import hypot
+    from ._motion import verified_move
+    from .validation import finite
+    finite(stage_positionXY.x, 'x_m')
+    finite(stage_positionXY.y, 'y_m')
+
+    async def distance() -> float:
+        actual = await get_stageXY_position_simple(simple_stage_service)
+        return hypot(finite(actual.x, 'actual x_m') - stage_positionXY.x,
+                     finite(actual.y, 'actual y_m') - stage_positionXY.y)
+
+    await verified_move(lambda: simple_stage_service.move_to(
+        SimpleStageServiceMoveToRequest(stage_positionXY.x, stage_positionXY.y)), distance,
+        tolerance_m=tolerance_m, settle_s=settle_s, recoverable=recoverable)
 
 
 @api_operation("Stage and focus movement", SimpleStageServiceStub, methods=("get_position", "move_to"))
@@ -269,3 +288,101 @@ async def move_xyz(channel, metadata, pos_xyz: PosXYZ) -> PosXYZ:
     posZ = await focus_service.get_position(FocusServiceGetPositionRequest())
 
     return PosXYZ(x_meter=posXY.x, y_meter=posXY.y, z_meter=posZ.value)
+
+
+@dataclass(frozen=True)
+class MotionSetting:
+    """One requested stage setting; readbacks are percentages of maximum."""
+
+    requested_percent: float
+    actual_x: float | None = None
+    actual_y: float | None = None
+    error: str | None = None
+
+    @property
+    def satisfied(self) -> bool:
+        return (self.error is None and self.actual_x is not None and self.actual_y is not None
+                and abs(self.actual_x - self.requested_percent) <= 1e-6
+                and abs(self.actual_y - self.requested_percent) <= 1e-6)
+
+
+@dataclass(frozen=True)
+class StageMotionResult:
+    """Independent speed/acceleration outcomes; None means not requested."""
+
+    speed: MotionSetting | None
+    acceleration: MotionSetting | None
+
+    @property
+    def satisfied(self) -> bool:
+        return all(setting is None or setting.satisfied for setting in (self.speed, self.acceleration))
+
+
+class StageMotionError(RuntimeError):
+    """A requested setting failed; result records settings already applied."""
+
+    def __init__(self, result: StageMotionResult):
+        self.result = result
+        super().__init__(f'Stage motion settings not satisfied: {result}')
+
+
+def acquisition_position_to_stage(position, *, preserve_missing_z: bool = False) -> PosXYZ:
+    """Convert a read-only plan Position from micrometers to meter coordinates.
+
+    Requires finite X/Y. Missing Z is an error unless the caller explicitly
+    requests preservation of current Z. No coordinate-frame transform occurs.
+    """
+    from .validation import boolean, finite
+    boolean(preserve_missing_z, 'preserve_missing_z')
+    x_m = finite(position.x, 'position x_um') * 1e-6
+    y_m = finite(position.y, 'position y_um') * 1e-6
+    z_m = None if position.z is None and preserve_missing_z else finite(position.z, 'position z_um') * 1e-6
+    return PosXYZ(x_m, y_m, z_m)
+
+
+async def set_stage_motion(service, speed_percent: float | None = None,
+                           acceleration_percent: float | None = None, *, allow_partial: bool = False) -> StageMotionResult:
+    """Set requested values independently using the current SimpleStageService.
+
+    None leaves a setting unchanged. CD7 gateways may support acceleration but
+    reject speed. Known unsupported settings are reported independently; other
+    errors propagate. Partial application raises StageMotionError unless the
+    caller explicitly accepts it. No defaults reset device settings to 100%.
+    """
+    from grpclib.const import Status
+    from grpclib.exceptions import GRPCError
+    from .compatibility import ZenApiCompatibilityError
+    from .validation import boolean, finite
+    boolean(allow_partial, 'allow_partial')
+    for name, value in (('speed', speed_percent), ('acceleration', acceleration_percent)):
+        if value is not None:
+            finite(value, name, minimum=0, maximum=100)
+    outcomes = {}
+    causes = []
+    for name, value in (('acceleration', acceleration_percent), ('speed', speed_percent)):
+        if value is None:
+            outcomes[name] = None
+            continue
+        try:
+            with api_capabilities(f'Stage {name}', service, methods=(f'set_{name}', f'get_{name}')):
+                from zen_api.hardware import v1 as api
+                set_name = f'SimpleStageServiceSet{name.title()}Request'
+                get_name = f'SimpleStageServiceGet{name.title()}Request'
+                with api_capabilities(f'Stage {name} messages', api, members=(set_name, get_name)):
+                    request_type = getattr(api, set_name)
+                    read_type = getattr(api, get_name)
+                await getattr(service, f'set_{name}')(request_type(**{f'{name}_x': value, f'{name}_y': value}))
+                actual = await getattr(service, f'get_{name}')(read_type())
+                outcomes[name] = MotionSetting(value, finite(actual.x, f'{name}_x'), finite(actual.y, f'{name}_y'))
+        except ZenApiCompatibilityError as error:
+            causes.append(error)
+            outcomes[name] = MotionSetting(value, error=str(error))
+        except GRPCError as error:
+            if error.status != Status.FAILED_PRECONDITION or 'not supported' not in str(error).lower():
+                raise
+            causes.append(error)
+            outcomes[name] = MotionSetting(value, error=str(error))
+    result = StageMotionResult(outcomes['speed'], outcomes['acceleration'])
+    if not result.satisfied and not allow_partial:
+        raise StageMotionError(result) from (causes[0] if causes else None)
+    return result

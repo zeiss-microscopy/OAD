@@ -954,6 +954,103 @@ def main() -> int:
     return 0
 
 
+@dataclass(frozen=True)
+class CarrierTemplate:
+    """Read-only template metadata; dimensions are meters, not physical proof.
+
+    A PartOfInsert template describes a slide, not the enclosing insert/slot.
+    Missing dimensions stay unknown. This does not modify experiment XML.
+    """
+
+    name: str
+    rows: int | None
+    columns: int | None
+    bottom_material: str | None
+    bottom_thickness_m: float | None
+    well_width_m: float | None
+    well_height_m: float | None
+    pitch_x_m: float | None
+    pitch_y_m: float | None
+    insert_type: str | None
+    part_of_insert_name: str | None
+    category: str | None = None
+    shape_type: str | None = None
+    bounds_size_m: tuple[float, float] | None = None
+    anchor_point_m: tuple[float, float] | None = None
+
+    @property
+    def is_part_of_insert(self) -> bool:
+        return self.insert_type == "PartOfInsert"
+
+
+def carrier_template_from_xml(xml: str, *, block_index: int = 0) -> CarrierTemplate | None:
+    """Read the active region template using shared block-selection semantics."""
+    from .sample_carrier import strip_czsht
+    from .validation import finite, integer as require_integer
+    require_integer(block_index, "block_index")
+    root = ET.fromstring(xml)
+    blocks = root.find("ExperimentBlocks")
+    if blocks is None:
+        raise ValueError("The experiment does not contain <ExperimentBlocks>.")
+    active = [b for b in blocks.findall("AcquisitionBlock") if is_active(b)]
+    if block_index >= len(active):
+        raise ValueError("Active acquisition block is unavailable")
+    setup = find_active_dimension_setup(active[block_index], "RegionsSetup")
+    template = setup.find("./SampleHolder/Template") if setup is not None else None
+    if template is None:
+        # SWAF/scan blocks can hold an own template copy without RegionsSetup.
+        # Exclude embedded experiments and inactive parents, as in the parser.
+        candidates = []
+        def own_templates(node):
+            if node.tag == "Experiment" or not is_active(node):
+                return
+            if node.tag == "ScanAreaSampleHolderInfo":
+                candidates.extend(node.findall("Template"))
+            for child in node:
+                own_templates(child)
+        own_templates(active[block_index])
+        if len(candidates) > 1:
+            raise ValueError("Ambiguous carrier template copies in selected block")
+        template = candidates[0] if candidates else None
+    if template is None:
+        return None
+
+    def text(tag):
+        return child_text(template, tag)
+
+    def length(tag):
+        value = text(tag)
+        return finite(float(value), tag) * 1e-6 if value not in (None, "") else None
+
+    def count(tag):
+        value = text(tag)
+        if value in (None, ""):
+            return None
+        parsed = finite(float(value), tag, minimum=1)
+        if not parsed.is_integer():
+            raise ValueError(f"{tag} must be an integer")
+        return int(parsed)
+
+    def pair(tag):
+        value = text(tag)
+        if value in (None, ""):
+            return None
+        parts = value.split(",")
+        if len(parts) != 2:
+            raise ValueError(f"{tag} must contain two coordinates")
+        return tuple(finite(float(part), tag) * 1e-6 for part in parts)
+
+    return CarrierTemplate(strip_czsht(template.get("Name", "")), count("ShapeRows"), count("ShapeColumns"),
+                           text("BottomMaterial"), length("BottomThickness"), length("ShapeWidth"), length("ShapeHeight"),
+                           length("ShapeDistanceX"), length("ShapeDistanceY"), text("InsertType"), text("PartOfInsertName"),
+                           text("Category"), text("ShapeType"), pair("BoundsSize"), pair("AnchorPoint"))
+
+
+def load_carrier_template(source: str | Path, *, block_index: int = 0) -> CarrierTemplate | None:
+    """Read carrier metadata without an RPC or experimental editing dependency."""
+    return carrier_template_from_xml(Path(source).read_text(encoding="utf-8-sig"), block_index=block_index)
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     raise SystemExit(main())

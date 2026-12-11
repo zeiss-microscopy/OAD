@@ -1,0 +1,8 @@
+<Experiment><ExperimentBlocks><AcquisitionBlock IsActivated="true">
+  <SubDimensionSetups><RegionsSetup IsActivated="true"><SampleHolder>
+    <TileRegions><TileRegion Name="B3" Id="region-1">
+      <CenterPosition>4500.123456,8500</CenterPosition><Z>-8000</Z>
+      <Contour Type="Rectangle"/><ContourSize>548.8,396.48</ContourSize>
+    </TileRegion></TileRegions>
+  </SampleHolder></RegionsSetup></SubDimensionSetups>
+</AcquisitionBlock></ExperimentBlocks></Experiment>
