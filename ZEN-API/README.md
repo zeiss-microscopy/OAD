@@ -94,6 +94,18 @@ documentation artifacts (`zen_api-mkdocs-sites` and
 `zen_api_utils-<utility-version>-mkdocs-site`). One Pages deployment includes both
 sites because they share the repository's Pages host.
 
+Package builds run in the CI runner's temporary directories. The workflow does
+not commit generated wheels or source distributions into the repository's
+`dist` directories. For utilities `0.3.0`, download the wheel and source
+distribution from the [GitHub Release assets](https://github.com/zeiss-microscopy/OAD/releases/tag/zen-api-utils-v0.3.0),
+or use the `zen_api_utils-0.3.0-python-package` artifact from a successful run.
+Selected distributions are also committed explicitly: [utility distributions](zen_api_utils/dist/)
+include the exact published `0.3.0` wheel and source archive, and
+[experimental distributions](zen_api_utils_experimental/dist/) include the
+locally built `0.1.0` wheel and source archive. These are maintained snapshots,
+not an automatically updated package index; CI does not refresh them.
+Committing the experimental package does not enable it in ordinary installations.
+
 Pages artifact names include the run ID and attempt number to avoid collisions
 on reruns. Before deployment, the workflow uses `@actions/artifact`'s
 `DefaultArtifactClient.listArtifacts()`, the same discovery API used by
@@ -101,6 +113,16 @@ on reruns. Before deployment, the workflow uses `@actions/artifact`'s
 12 times, five seconds apart, for the exact uploaded artifact ID and name.
 Missing artifacts time out explicitly; duplicate or invalid artifacts and API
 errors fail the step instead of reporting a successful deployment.
+
+The workflow's npm dependencies are maintained in
+[package.json](../.github/scripts/package.json) and its
+[lockfile](../.github/scripts/package-lock.json). A scoped override selects
+patched Glob 14 for `archiver-utils`, whose original Glob 10 dependency blocks
+Dependabot's Glob/Minimatch security updates. Keep the current artifact client;
+do not accept an audit fix that downgrades it to an older major version.
+After dependency changes, run `npm ci --prefix .github/scripts --ignore-scripts`
+and `node --test .github/scripts/tests/test_artifact_client.cjs` from the
+repository root.
 
 Previously published utility snapshots are restored from the
 `zen-api-utils-docs-history` branch before building. After deployment, the workflow
