@@ -19,7 +19,7 @@ It opens a possibility to create applications, UIs or workflows, based on ZEN's 
 
 - :arrow_right:ZEN API is supported by ZEN (blue) and ZEN core starting with version starting with 3.11 (or better).
 - :arrow_right:Not all API methods will work for every system or software version
-- :arrow_right: ZEN API supports Light Microscopy Systems (LM) as well as Electron Microscopes (EM) - But not all functions are available for both.
+- :arrow_right: ZEN API supports Light Microscopy Systems (LM). (Older version also have some support for Electron Microscopes (EM) but not all functions are available for both.)
 
 ### Documentation
 
@@ -29,8 +29,8 @@ It opens a possibility to create applications, UIs or workflows, based on ZEN's 
 |    zen_api-2026.5.1    |   ZEN 3.14    | [2026.5.1](https://zeiss-microscopy.github.io/OAD/zenapi/2026.5.1/)   |
 |    zen_api-2026.7.1    | ZEN core 3.14 | [2026.7.1](https://zeiss-microscopy.github.io/OAD/zenapi/2026.7.1/)   |
 |   zen_api-2026.11.1    |   ZEN 3.15    | [2026.11.1](https://zeiss-microscopy.github.io/OAD/zenapi/2026.11.1/) |
-|   zen_api_utils-0.2.0  | API-dependent | [0.2.0](https://zeiss-microscopy.github.io/OAD/zen_api_utils/0.2.0/) |
-|   zen_api_utils-0.3.0  | API-dependent | [Utility documentation](https://zeiss-microscopy.github.io/OAD/zen_api_utils/) |
+|  zen_api_utils-0.2.0   | API-dependent | [0.2.0](https://zeiss-microscopy.github.io/OAD/zen_api_utils/0.2.0/)  |
+|  zen_api_utils-0.3.0   | API-dependent | [0.3.0](https://zeiss-microscopy.github.io/OAD/zen_api_utils/0.3.0/)  |
 
 Utility `0.3.0` integrates adapted SmartMic control, focus and CD7 helpers while
 retaining existing general helper defaults. See the [utility guide](zen_api_utils/README.md)
